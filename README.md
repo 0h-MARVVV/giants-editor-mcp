@@ -122,8 +122,9 @@ Plain English — Claude picks the tools. Real examples that work today:
 - "Run some Lua: ..." — validated against the editor's live functions before it executes
 - "Save that as a snippet" — anything that worked becomes a replayable one-liner
 
-Every write shows a **preview first** (what, where, how many operations) and
-only applies when you confirm. Placements land in one group — delete it to undo.
+Bulk and destructive writes show a **preview first** (what, where, how many
+operations) and only apply when you confirm. Placements land in one group —
+delete it to undo.
 
 ## Tool groups
 
