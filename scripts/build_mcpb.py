@@ -39,7 +39,7 @@ MANIFEST = {
                     "audits, screenshots. Requires Python 3.10+ with `pip install mcp`, "
                     "GIANTS Editor 10.x and Farming Simulator 25."),
     "long_description": (
-        "59 tools + a snippet library for FS25 map making in GIANTS Editor: "
+        "60 tools + a snippet library for FS25 map making in GIANTS Editor: "
         "place/paint/shape along splines, carve rivers, build fields from splines, "
         "validate traffic and file references, see the viewport from chat. "
         "After install: ask Claude to run `setup` with install_poller=true, start "

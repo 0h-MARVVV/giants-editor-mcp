@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.1.0 — 2026-11-30
+
+- **`save_scene` uses the editor's own File > Save.** The command is posted to
+  the editor window that has the map open, so it works whatever has keyboard
+  focus (Ctrl+S typed into the console input box did nothing) and no longer
+  brings the editor to the front. Falls back to the old Ctrl+S when the menu
+  can't be found; the result says which way it saved.
+- **`save_scene` checks the saved file.** GIANTS Editor 10.0.14 writes string
+  user attributes without escaping them, even ones it loaded correctly
+  escaped, so a value holding `"`, `&` or `<` (JSON from other tools, such as
+  Lush's `editor*` attributes) gives an i3d that neither the editor nor the
+  game can load. `save_scene` now parses the saved i3d and warns with the line.
+- **Poller (v3.2): no more lost commands.** The poller deleted the request
+  file after writing its answer, so a command sent in that gap could be
+  deleted unseen and the server waited out its full timeout. It now consumes
+  the request before running it. Re-run Scripts > GE-MCP Bridge (or
+  `setup(install_poller=true)`) to update the copy in the editor.
+- The poller keeps the compiler it was armed with, so a script run later in
+  the same session can't swap it out. If the editor still refuses to compile
+  anything ("compile error: invalid function", seen after other editor tool
+  scripts ran), the error now says how to recover.
+- **Several chats, one editor:** a lock in the mailbox folder lets only one
+  ge-mcp server talk to the editor at a time (the others wait their turn,
+  then say `[BUSY]` after 2 minutes). Before, a second chat could delete the
+  first one's answer or overwrite its command.
+- **Timed-out commands can't run later.** A command the editor never picked
+  up is withdrawn, and the reply says nothing ran. If the editor did take it,
+  the reply says it may still be running, so a write isn't retried twice.
+- **`spline_paint_foliage` painted nothing.** Each step's parallelogram had all
+  three points on one line (zero area): measured on stock mapEU, a 3 m band
+  got 0% coverage. It now uses the editor's own shape (edge, other edge, one
+  step on) and covers 100%. The `from_t`/`to_t` chunks are now estimated by
+  their own length, so the chunking the refusal suggests is accepted, and a
+  run cut short by `max_ops` says where to carry on.
+- **`spline_edit` no longer moves splines.** Edit points are read in world
+  space but written in the spline's local space; under a moved or rotated
+  group `move_point`/`set_heights` shifted the whole spline by the group's
+  transform, and rebuilds placed it wrong. Points are now converted, and set
+  repeatedly until all sit within 1 mm (setting one point nudges its
+  neighbours: a single pass left one 0.5 m off).
+- **Rebuilds keep the spline's data:** place among its siblings, its own
+  transform, visibility, user attributes (e.g. Lush settings) and child nodes
+  (which `delete` used to take with it). `split_at` copies the attributes to
+  both parts. A spline with spline attributes (per-point data) is refused
+  unless `force=true`.
+- **`batch_ops` deletes safely.** `clean_empty_groups` only counts plain
+  groups (it could take the terrain, audio, nav meshes or notes for empty
+  groups); `replace_asset` never deletes the root, terrain, camera or a group
+  holding the source, and says how many matches it skipped.
+- `create_fence_line` warns when `max_count` cut the run short.
+- `import_i3d` resolves `$data/...` paths as documented, and x/z alone place
+  it (y from the terrain) instead of leaving it at the origin.
+- `spline_place_objects` with `count=N` on a closed spline placed N-1.
+- `setup` reports whether the installed and the running bridge script are
+  current.
+- README/INSTALL: the preview-first promise now says which tools preview
+  (bulk and destructive writes) and which apply at once (small direct edits).
+- Removed the fs25-skills recommendation from the README and INSTALL guide.
+- README: 60 tools (not 59); tested on GIANTS Editor 10.0.13 and 10.0.14.
+
 ## 1.0.1 — 2026-07-05
 
 - **`xml_schema`** (60th tool): browse the game's own 88 XSD schemas from

@@ -67,9 +67,22 @@ def setup(game_dir: str = "", install_poller: bool = False) -> str:
         out.append("  game dir:       " + str(gd) + "  [" + src + "]")
     else:
         out.append("  game dir:       " + src)
+    poller_src = Path(__file__).resolve().parent.parent.parent / "lua" / "ge_mcp_poller.lua"
+    poller_dst = GE_APPDATA / "scripts" / "ge_mcp_poller.lua"
+
+    def _norm(p):
+        return p.read_bytes().replace(b"\r\n", b"\n") if p.is_file() else None
+    if poller_dst.is_file() and poller_src.is_file():
+        same = _norm(poller_dst) == _norm(poller_src)
+        out.append("  poller script:  " + ("installed copy up to date" if same else
+                   "installed copy is OUT OF DATE -- run setup(install_poller=true)"))
     if bridge_ok:
-        rr = bridge("return tostring((__geMcpS and __geMcpS.version) or 'none')", timeout=5.0)
-        hv = (rr.get("result") or "?").strip() if rr.get("ok") else "?"
+        rr = bridge("return tostring((__geMcpS and __geMcpS.version) or 'none') .. '|' .. "
+                    "tostring(__geMcpPollerVersion or 'old')", timeout=5.0)
+        hv, _, pv = ((rr.get("result") or "?|?").strip() if rr.get("ok") else "?|?").partition("|")
+        out.append("  running bridge: v" + pv + (" -- older than this server's; run Scripts > GE-MCP "
+                   "Bridge again (after setup(install_poller=true) if the copy is out of date)"
+                   if pv == "old" else ""))
         out.append("  helper library: " + ("not injected yet (auto-injects on first toolkit call)"
                                            if hv == "none" else "v" + hv + " injected"))
     else:

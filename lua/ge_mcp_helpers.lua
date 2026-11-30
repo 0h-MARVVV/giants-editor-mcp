@@ -15,7 +15,7 @@
 --  Lua 5.1 only: no goto, no bit ops, math.atan2 available.
 -- ============================================================================
 
-__geMcpS = { version = 12 }
+__geMcpS = { version = 14 }
 local S = __geMcpS
 
 -- ---- small utilities --------------------------------------------------------
@@ -318,7 +318,10 @@ function S.placeObjects(a)
     if len <= 0 then return "[ERR] spline has zero length" end
 
     local spacing = a.spacing
-    if a.count ~= nil and a.count >= 2 then spacing = len / (a.count - 1) end
+    if a.count ~= nil and a.count >= 2 then
+        -- open: both ends get one; closed: the end is the start, dropped below
+        spacing = getIsSplineClosed(sp) and (len / a.count) or (len / (a.count - 1))
+    end
     spacing = spacing or 5.0
     if spacing < 0.05 then spacing = 0.05 end
 
@@ -495,8 +498,9 @@ function S.paintTerrain(a)
 end
 
 -- ---- foliage painting along a spline -------------------------------------------
--- DensityMapModifier on the layer's data plane; the proven per-step pattern from
--- the foliage panel: one cross-band parallelogram per sample, executeSet(state).
+-- DensityMapModifier on the layer's data plane, the editor's own pattern
+-- (DensityUtil.paintAtSpline): per sample one parallelogram from one band edge
+-- across to the other and one step forward along the spline, executeSet(state).
 function S.paintFoliage(a)
     local sp, err = needSpline(a.spline)
     if sp == nil then return "[ERR] " .. err end
@@ -519,23 +523,25 @@ function S.paintFoliage(a)
     seedRng(a.seed)
     local len = getSplineLength(sp) or 0
     if len <= 0 then return "[ERR] spline has zero length" end
+    local fromT = a.fromT or 0.0
+    local toT = a.toT or 1.0
+    if fromT < 0 or toT > 1 or toT <= fromT then return "[ERR] need 0 <= fromT < toT <= 1" end
+    local runLen = len * (toT - fromT)                -- the chunk being painted, not the whole spline
 
-    local estSteps = math.floor(len / spacing) + 1
+    local estSteps = math.floor(runLen / spacing) + 1
     local cap = a.maxOps or 20000                     -- heavy executeSet loops have crashed GE before: keep chunks sane
     local msg = string.format("foliage '%s' state %d, band %sm x %sm, ~%d steps @ %sm",
-        layerName, state, fnum(width), fnum(len), estSteps, fnum(spacing))
+        layerName, state, fnum(width), fnum(runLen), estSteps, fnum(spacing))
     if estSteps > cap then
         return "[REFUSED] " .. msg .. " exceeds maxOps=" .. cap ..
                ". Paint in chunks: raise spacing, or run twice with fromT/toT (e.g. fromT=0,toT=0.5 then 0.5,1)."
     end
     if not a.commit then
-        return "PREVIEW: " .. msg .. "\nre-run with commit=true to paint. NOTE: no scripted undo -- save beforehand if unsure. If coverage looks striped, lower spacing to ~0.25."
+        return "PREVIEW: " .. msg .. "\nre-run with commit=true to paint. NOTE: no scripted undo -- save beforehand if unsure."
     end
 
     local modifier = DensityMapModifier.new(plane, a.firstChannel or 0, a.numChannels or 4, terr)
     local halfW = width * 0.5
-    local fromT = a.fromT or 0.0
-    local toT = a.toT or 1.0
     local ops = 0
     local stMin, stMax = a.stateMin, a.stateMax       -- optional random state range
     local t, finished = fromT, false
@@ -546,11 +552,13 @@ function S.paintFoliage(a)
         if lx ~= nil then
             local lat = offset + (jit ~= 0 and (math.random() * 2 - 1) * jit or 0)
             local cx, cz = x + lx * lat, z + lz * lat
-            local p1x, p1z = cx + lx * halfW, cz + lz * halfW
-            local p2x, p2z = cx - lx * halfW, cz - lz * halfW
+            local fx, fz = lz, -lx                    -- unit forward along the spline (XZ)
+            local sx, sz = cx + lx * halfW, cz + lz * halfW     -- start: left edge
+            local wx, wz = cx - lx * halfW, cz - lz * halfW     -- width point: right edge
+            local hx, hz = sx + fx * spacing, sz + fz * spacing -- height point: one step on
             local st = state
             if stMin ~= nil and stMax ~= nil and stMax >= stMin then st = math.random(stMin, stMax) end
-            modifier:setParallelogramWorldCoords(cx, cz, p1x, p1z, p2x, p2z, DensityCoordType.POINT_POINT_POINT)
+            modifier:setParallelogramWorldCoords(sx, sz, wx, wz, hx, hz, DensityCoordType.POINT_POINT_POINT)
             modifier:executeSet(st)
             ops = ops + 1
         end
@@ -558,6 +566,10 @@ function S.paintFoliage(a)
         if nt == nil or nt <= t then nt = t + spacing / len end
         t = nt
         if t >= toT then finished = true end
+    end
+    if not finished then
+        return "STOPPED at maxOps=" .. cap .. " after " .. ops .. " executeSet calls (t=" .. fnum(fromT) .. ".." ..
+               fnum(t) .. " of .." .. fnum(toT) .. "): " .. msg .. ". Paint the rest with fromT=" .. fnum(t) .. "."
     end
     return "PAINTED " .. msg .. " (" .. ops .. " executeSet calls, t=" .. fnum(fromT) .. ".." .. fnum(toT) .. ")"
 end
@@ -1109,7 +1121,17 @@ function S.importI3d(a)
     end
     link(parent, rootId)
     if a.name ~= nil and a.name ~= "" then setName(rootId, a.name) end
-    if a.x ~= nil and a.y ~= nil and a.z ~= nil then setWorldTranslation(rootId, a.x, a.y, a.z) end
+    if a.x ~= nil or a.y ~= nil or a.z ~= nil then
+        -- any coordinate given moves it; a missing y sits it on the terrain at (x, z)
+        local cx, cy, cz = getWorldTranslation(rootId)
+        local nx, nz = a.x or cx, a.z or cz
+        local ny = a.y
+        if ny == nil then
+            local terr = findTerrain()
+            ny = terr and getTerrainHeightAtWorldPos(terr, nx, 0, nz) or cy
+        end
+        setWorldTranslation(rootId, nx, ny, nz)
+    end
     local kids = {}
     for i = 0, math.min(getNumOfChildren(rootId) - 1, 9) do
         local c = getChildAt(rootId, i)
@@ -1880,8 +1902,9 @@ end
 --  slope-based painting
 --  Spline editing works on EDIT POINTS (getSplineEP -- the user's points; CVs
 --  are smoothed internals) with a rebuild pattern: read EPs, transform, create
---  a new spline (name/parent preserved), delete the old. THE NODE ID CHANGES
---  on rebuild -- every rebuild action reports the new id.
+--  a new spline (name, parent and sibling place, transform, user attributes
+--  and children carried over), delete the old. THE NODE ID CHANGES on
+--  rebuild -- every rebuild action reports the new id.
 -- ============================================================================
 
 local function readEPs(sp)
@@ -1895,27 +1918,112 @@ local function readEPs(sp)
     return pts
 end
 
-local function rebuildSpline(sp, pts, closed, linear)
-    if #pts < 2 then return nil, "fewer than 2 points" end
-    local name = getName(sp)
-    local parent = getParent(sp)
+-- Set every edit point to a world-space target. Setting one edit point moves
+-- its neighbours a little (the engine refits the curve: a single pass left one
+-- point 0.5 m off), so repeat until all sit within 1 mm. -> passes, max error
+local function setEPsWorld(sp, targets)
+    local err, pass = 0, 0
+    while pass < 8 do
+        pass = pass + 1
+        for i = 1, #targets do
+            local p = targets[i]
+            setSplineEP(sp, i - 1, worldToLocal(sp, p[1], p[2], p[3]))
+        end
+        err = 0
+        for i = 1, #targets do
+            local x, y, z = getSplineEP(sp, i - 1)
+            local p = targets[i]
+            err = math.max(err, math.abs(x - p[1]), math.abs(y - p[2]), math.abs(z - p[3]))
+        end
+        if err < 0.001 then break end
+    end
+    return pass, err
+end
+
+-- Edit points are READ in world space (getSplineEP) but WRITTEN in the
+-- spline's local space (setSplineEP, createSplineFromEditPoints), as the
+-- editor's own MapToolkitUtils does with worldToLocal. Every write converts,
+-- or a spline under a moved/rotated group jumps by that group's transform.
+local function flatLocal(frame, pts)
     local flat = {}
     for _, p in ipairs(pts) do
-        flat[#flat + 1] = p[1] flat[#flat + 1] = p[2] flat[#flat + 1] = p[3]
+        local lx, ly, lz = worldToLocal(frame, p[1], p[2], p[3])
+        flat[#flat + 1] = lx flat[#flat + 1] = ly flat[#flat + 1] = lz
     end
-    local newSp = createSplineFromEditPoints(parent, flat, linear == true, closed == true)
+    return flat
+end
+
+-- a new spline under `parent` through world-space points
+local function makeSpline(parent, pts, linear, closed)
+    local newSp = createSplineFromEditPoints(parent, flatLocal(parent, pts), linear == true, closed == true)
+    if newSp == nil or newSp == 0 then return nil end
+    return newSp
+end
+
+-- user attributes (other editors, e.g. Lush, keep their settings there)
+local function copyUserAttributes(src, dst)
+    local okN, n = pcall(getNumOfUserAttributes, src)
+    if not okN or n == nil then return 0 end
+    local copied = 0
+    for i = 0, n - 1 do
+        local ok, value, name, typ = pcall(getUserAttributeByIndex, src, i)
+        if ok and name ~= nil and typ ~= nil then
+            setUserAttribute(dst, name, typ, value)
+            copied = copied + 1
+        end
+    end
+    return copied
+end
+
+local function numSplineAttributes(sp)
+    local ok, n = pcall(getNumSplineAttributes, sp)
+    return (ok and n) or 0
+end
+
+-- Rebuild a spline through new world-space points. Keeps what the node carries:
+-- name, parent and place among its siblings, its own transform, visibility,
+-- user attributes and child nodes (delete() would take the children with it).
+-- Spline attributes (per-point data) can't follow new points: callers refuse
+-- first unless forced. The linear flag can't be read back: callers pass it.
+local function rebuildSpline(sp, pts, closed, linear)
+    if #pts < 2 then return nil, "fewer than 2 points" end
+    local name, parent, index = getName(sp), getParent(sp), getChildIndex(sp)
+    local tx, ty, tz = getTranslation(sp)
+    local rx, ry, rz = getRotation(sp)
+    local sx, sy, sz = getScale(sp)
+    -- points in the old spline's own frame; the new spline takes that frame below
+    local newSp = createSplineFromEditPoints(parent, flatLocal(sp, pts), linear == true, closed == true)
     if newSp == nil or newSp == 0 then return nil, "createSplineFromEditPoints failed" end
+    setTranslation(newSp, tx, ty, tz)
+    setRotation(newSp, rx, ry, rz)
+    setScale(newSp, sx, sy, sz)
     setName(newSp, name)
+    local okV, vis = pcall(getVisibility, sp)
+    if okV and vis == false then setVisibility(newSp, false) end
+    copyUserAttributes(sp, newSp)
+    while getNumOfChildren(sp) > 0 do link(newSp, getChildAt(sp, 0)) end
+    link(parent, newSp, index)
     clearSelection()
     delete(sp)
     return newSp
 end
+
+local REBUILD_ACTIONS = { add_point = true, delete_point = true, resample = true,
+                          reverse = true, set_closed = true, split_at = true }
 
 function S.splineEdit(a)
     local action = tostring(a.action or "")
     local sp, err = needSpline(a.spline)
     if action ~= "create_from_points" and sp == nil then return "[ERR] " .. err end
     local closed = sp and getIsSplineClosed(sp) or false
+    if sp ~= nil and REBUILD_ACTIONS[action] and not a.force then
+        local nA = numSplineAttributes(sp)
+        if nA > 0 then
+            return "[REFUSED] '" .. (getName(sp) or "?") .. "' has " .. nA .. " spline attribute(s) " ..
+                   "(per-point data, see action=attributes) that a rebuild can't carry over to new points. " ..
+                   "Re-run with force=true to rebuild anyway; they are lost."
+        end
+    end
 
     if action == "get_points" then
         local pts = readEPs(sp)
@@ -1942,9 +2050,8 @@ function S.splineEdit(a)
             end
         end
         if #pts < 2 then return "[ERR] need >= 2 points ('x,y,z; x,y,z; ...' or 'x,z; x,z; ...')" end
-        local flat = {}
-        for _, p in ipairs(pts) do flat[#flat + 1] = p[1] flat[#flat + 1] = p[2] flat[#flat + 1] = p[3] end
-        local newSp = createSplineFromEditPoints(getRootNode(), flat, a.linear == true, a.closed == true)
+        local newSp = makeSpline(getRootNode(), pts, a.linear, a.closed)
+        if newSp == nil then return "[ERR] createSplineFromEditPoints failed" end
         setName(newSp, (a.name ~= nil and a.name ~= "") and a.name or "MCP_spline")
         return string.format("created spline [%d] %s: %d points%s, len %sm",
             newSp, getName(newSp), #pts, a.closed and ", closed" or "", fnum(getSplineLength(newSp)))
@@ -1957,9 +2064,12 @@ function S.splineEdit(a)
         local nx = a.x or (x + (a.dx or 0))
         local ny = a.y or (y + (a.dy or 0))
         local nz = a.z or (z + (a.dz or 0))
-        setSplineEP(sp, i, nx, ny, nz)
-        return string.format("point %d: (%s, %s, %s) -> (%s, %s, %s)  [same node id %d]",
-            i, fnum(x), fnum(y), fnum(z), fnum(nx), fnum(ny), fnum(nz), sp)
+        local targets = readEPs(sp)                   -- every other point stays put
+        targets[i + 1] = { nx, ny, nz }
+        local _, e = setEPsWorld(sp, targets)
+        return string.format("point %d: (%s, %s, %s) -> (%s, %s, %s)  [same node id %d]%s",
+            i, fnum(x), fnum(y), fnum(z), fnum(nx), fnum(ny), fnum(nz), sp,
+            e >= 0.001 and string.format("\nWARNING: points are up to %sm off their targets", fnum(e)) or "")
 
     elseif action == "add_point" then
         if a.x == nil or a.z == nil then return "[ERR] x, z required (y optional: terrain height)" end
@@ -2019,10 +2129,9 @@ function S.splineEdit(a)
                 pts[i][2] = ny
             end
         end
-        for i = 1, #pts do
-            setSplineEP(sp, i - 1, pts[i][1], pts[i][2], pts[i][3])
-        end
-        return string.format("heights %s: %d/%d points adjusted  [same node id %d]", mode, changed, #pts, sp)
+        local _, e = setEPsWorld(sp, pts)
+        return string.format("heights %s: %d/%d points adjusted  [same node id %d]%s", mode, changed, #pts, sp,
+            e >= 0.001 and string.format("\nWARNING: points are up to %sm off their targets", fnum(e)) or "")
 
     elseif action == "resample" then
         local spacing = a.spacing or 10.0
@@ -2067,15 +2176,24 @@ function S.splineEdit(a)
         for i = splitIdx + 1, #pts do bPts[#bPts + 1] = pts[i] end
         local name = getName(sp)
         local parent = getParent(sp)
+        local index = getChildIndex(sp)
         local function mk(list, suffix)
-            local flat = {}
-            for _, p in ipairs(list) do flat[#flat + 1] = p[1] flat[#flat + 1] = p[2] flat[#flat + 1] = p[3] end
-            local s2 = createSplineFromEditPoints(parent, flat, a.linear == true, false)
+            local s2 = makeSpline(parent, list, a.linear, false)
+            if s2 == nil then return nil end
             setName(s2, name .. suffix)
+            copyUserAttributes(sp, s2)
             return s2
         end
         local s1 = mk(aPts, "_part1")
         local s2 = mk(bPts, "_part2")
+        if s1 == nil or s2 == nil then
+            if s1 ~= nil then delete(s1) end
+            if s2 ~= nil then delete(s2) end
+            return "[ERR] createSplineFromEditPoints failed; the spline is unchanged"
+        end
+        while getNumOfChildren(sp) > 0 do link(s1, getChildAt(sp, 0)) end
+        link(parent, s1, index)
+        link(parent, s2, index + 1)
         clearSelection()
         delete(sp)
         return string.format("split at t=%.2f (point %d): [%d] %s_part1 (%d pts) + [%d] %s_part2 (%d pts); original deleted",
@@ -2093,9 +2211,8 @@ function S.splineEdit(a)
         for i, p in ipairs(p2) do
             if not (i == 1 and gap < 0.5) then joined[#joined + 1] = p end
         end
-        local flat = {}
-        for _, p in ipairs(joined) do flat[#flat + 1] = p[1] flat[#flat + 1] = p[2] flat[#flat + 1] = p[3] end
-        local newSp = createSplineFromEditPoints(getParent(sp), flat, a.linear == true, false)
+        local newSp = makeSpline(getParent(sp), joined, a.linear, false)
+        if newSp == nil then return "[ERR] createSplineFromEditPoints failed" end
         setName(newSp, (getName(sp) or "spline") .. "_joined")
         return string.format("joined -> [%d] %s (%d points, end-start gap was %sm). ORIGINALS KEPT -- safe_delete them once happy.",
             newSp, getName(newSp), #joined, fnum(gap))
@@ -2111,9 +2228,8 @@ function S.splineEdit(a)
         end)
         if closed and #pts > 3 then table.remove(pts) end
         if #pts < 2 then return "[ERR] not enough offset points" end
-        local flat = {}
-        for _, p in ipairs(pts) do flat[#flat + 1] = p[1] flat[#flat + 1] = p[2] flat[#flat + 1] = p[3] end
-        local newSp = createSplineFromEditPoints(getParent(sp), flat, a.linear == true, closed)
+        local newSp = makeSpline(getParent(sp), pts, a.linear, closed)
+        if newSp == nil then return "[ERR] createSplineFromEditPoints failed" end
         setName(newSp, (getName(sp) or "spline") .. "_offset")
         return string.format("offset copy [%d] %s: %sm to the %s, %d points, len %sm. Original untouched.",
             newSp, getName(newSp), fnum(math.abs(off)), off > 0 and "left" or "right", #pts, fnum(getSplineLength(newSp)))
@@ -2169,6 +2285,11 @@ function S.createFenceLine(a)
 
     local panelLen = a.panelLength or 0
     local warn = ""
+    local splineLen = getSplineLength(sp) or 0
+    if math.floor(splineLen / spacing) + 1 > maxCount + 1 then
+        warn = warn .. "\nWARNING: stopped at maxCount=" .. maxCount .. " -- posts cover only the first ~" ..
+               fnum(maxCount * spacing) .. "m of " .. fnum(splineLen) .. "m. Raise maxCount or postSpacing."
+    end
     if panel ~= nil and panelLen <= 0 then
         local cx, cy, cz, r = mergedSphere(panel)
         panelLen = r and r * 2 or spacing
@@ -2355,6 +2476,45 @@ end
 -- ============================================================================
 
 -- names that are LEGITIMATELY empty transform groups (field structure etc.)
+-- Every node class inherits TRANSFORM_GROUP, so "a plain group" means none of
+-- the specific classes: terrain, foliage, audio, nav mesh, note, ... are not
+-- empty groups even when they have no child nodes.
+local NOT_PLAIN_GROUP = { "SHAPE", "LIGHT_SOURCE", "CAMERA", "AUDIO_SOURCE", "TERRAIN_TRANSFORM_GROUP",
+    "TERRAIN_DETAIL_TRANSFORM_GROUP", "TERRAIN_LAYER_TRANSFORM_GROUP", "FOLIAGE_TRANSFORM_GROUP",
+    "NAVIGATION_MESH", "NOTE", "PARTICLE_SYSTEM", "PRECIPITATION", "MESH_SPLIT_SHAPE",
+    "OVERLAY", "IMAGE_OVERLAY", "VIDEO_OVERLAY" }
+local function isPlainGroup(n)
+    for _, k in ipairs(NOT_PLAIN_GROUP) do
+        local cid = ClassIds[k]
+        if cid ~= nil then
+            local ok, r = pcall(getHasClassId, n, cid)
+            if ok and r then return false end
+        end
+    end
+    return true
+end
+
+-- nodes no batch action may delete: -> reason or nil
+local function protectedNode(n)
+    if n == getRootNode() then return "scene root" end
+    local terr = findTerrain()
+    if terr ~= nil and n == terr then return "terrain node" end
+    local cam = getCamera and getCamera() or nil
+    if cam ~= nil and n == cam then return "active camera" end
+    return nil
+end
+
+local function isAncestorOf(n, child)
+    local p, hops = child, 0
+    while hops < 256 do
+        local ok, pp = pcall(getParent, p)
+        if not ok or pp == nil or pp == 0 or pp == p then return false end
+        if pp == n then return true end
+        p, hops = pp, hops + 1
+    end
+    return false
+end
+
 local function isExpectedEmptyTG(nm)
     return nm == "nameIndicator" or nm == "teleportIndicator"
         or nm == "careerStartPoint" or string.match(nm, "^point%d+$") ~= nil
@@ -2526,8 +2686,8 @@ function S.batchOps(a)
             for i = 0, getNumOfChildren(n) - 1 do
                 walk(getChildAt(n, i), inFields or n == fields)
             end
-            if n ~= id and not inFields and getNumOfChildren(n) == 0 and classStr(n) == "TG"
-                and not isExpectedEmptyTG(getName(n) or "") then
+            if n ~= id and not inFields and getNumOfChildren(n) == 0 and isPlainGroup(n)
+                and protectedNode(n) == nil and not isExpectedEmptyTG(getName(n) or "") then
                 local okA, oc = pcall(getUserAttribute, n, "onCreate")
                 if not (okA and oc ~= nil) then victims[#victims + 1] = n end
             end
@@ -2662,15 +2822,21 @@ function S.batchOps(a)
         if src == nil then return "[ERR] source: " .. err end
         local victims = {}
         local limit = a.limit or 200
+        local skipped = 0
         local function walk(n)
             if n ~= src and string.find(string.lower(getName(n) or ""), pat, 1, true)
                 and not string.find(getName(n) or "", "^MCP_") then
-                victims[#victims + 1] = n
-                return                                 -- don't descend into a match
+                -- never the root/terrain/camera, never a group holding the source itself
+                if protectedNode(n) == nil and not isAncestorOf(n, src) then
+                    victims[#victims + 1] = n
+                    return                             -- don't descend into a match
+                end
+                skipped = skipped + 1
             end
             for i = 0, getNumOfChildren(n) - 1 do walk(getChildAt(n, i)) end
         end
-        walk(getRootNode())
+        local root = getRootNode()
+        for i = 0, getNumOfChildren(root) - 1 do walk(getChildAt(root, i)) end
         if #victims == 0 then return "no nodes match '" .. a.pattern .. "'" end
         if #victims > limit then
             return "[REFUSED] " .. #victims .. " matches exceeds limit=" .. limit
@@ -2680,9 +2846,10 @@ function S.batchOps(a)
             for i = 1, math.min(#victims, 20) do
                 rows[#rows + 1] = "  [" .. victims[i] .. "] " .. nodePath(victims[i])
             end
-            return string.format("PREVIEW: replace %d node(s) matching '%s' with clones of '%s':\n%s%s\nre-run with commit=true (originals are DELETED).",
+            return string.format("PREVIEW: replace %d node(s) matching '%s' with clones of '%s':\n%s%s%s\nre-run with commit=true (originals are DELETED).",
                 #victims, a.pattern, getName(src) or "?", table.concat(rows, "\n"),
-                #victims > 20 and "\n  ..." or "")
+                #victims > 20 and "\n  ..." or "",
+                skipped > 0 and ("\n(" .. skipped .. " matching node(s) skipped: the terrain/camera, or a group that holds the source)") or "")
         end
         local grp = createTransformGroup(a.groupName or ("MCP_replaced_" .. a.pattern))
         link(getRootNode(), grp)
@@ -2690,6 +2857,9 @@ function S.batchOps(a)
         clearSelection()
         local done = 0
         for i, v in ipairs(victims) do
+            if not entityExists(src) then
+                return string.format("[ERR] the source node is gone after %d replacement(s); clones so far in [%d] %s", done, grp, getName(grp))
+            end
             if entityExists(v) then
                 local x, y, z = getWorldTranslation(v)
                 local rx, ry, rz = getWorldRotation(v)

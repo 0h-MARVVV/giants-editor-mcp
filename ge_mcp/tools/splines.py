@@ -59,7 +59,8 @@ def spline_edit(action: str, spline: str = "", spline2: str = "", points: str = 
                 z: float = None, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0,
                 mode: str = "drape", value: float = None, y_offset: float = 0.0,
                 iterations: int = 2, spacing: float = 10.0, offset: float = 0.0,
-                t: float = 0.0, closed: bool = None, linear: bool = False) -> str:
+                t: float = 0.0, closed: bool = None, linear: bool = False,
+                force: bool = False) -> str:
     """Spline editing -- one tool, action-routed. Actions:
 
     get_points (spline)                dump the edit points (0-based indices)
@@ -79,8 +80,16 @@ def spline_edit(action: str, spline: str = "", spline2: str = "", points: str = 
                                        (negative = right) -- lanes, verges, fence runs
     attributes (spline)                list spline attribute names
 
-    Edits work on EDIT POINTS. Structural actions REBUILD the spline -- the
-    NODE ID CHANGES and is reported; move_point/set_heights keep the id.
+    Edits work on EDIT POINTS, given and reported in world space (a spline
+    under a moved or rotated group stays where it is). Structural actions
+    (add_point, delete_point, resample, reverse, set_closed, split_at) REBUILD
+    the spline -- the NODE ID CHANGES and is reported; move_point/set_heights
+    keep the id. A rebuild keeps the name, the parent and place among its
+    siblings, the node's own transform, user attributes and child nodes.
+    Spline attributes (per-point data) can't follow new points, so a rebuild
+    of a spline that has them is refused unless force=true (they are lost).
+    The editor can't report whether a spline is linear: pass linear=true
+    again when rebuilding a linear spline.
     """
     return call_helper("splineEdit", {
         "action": action, "spline": int_or_str(spline) if spline else None,
@@ -94,6 +103,7 @@ def spline_edit(action: str, spline: str = "", spline2: str = "", points: str = 
         "iterations": iterations, "spacing": spacing,
         "offset": offset if offset != 0 else None,
         "t": t if t > 0 else None, "closed": closed, "linear": linear,
+        "force": force,
     }, timeout=300.0)
 
 

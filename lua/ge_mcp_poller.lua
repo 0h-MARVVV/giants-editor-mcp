@@ -1,6 +1,6 @@
 -- ============================================================================
---  GIANTS Editor <-> Claude (MCP) bridge : in-editor poller  (v3.1 AUTOMATIC)
---  Target: GIANTS Editor 10.0.12 (FS25)
+--  GIANTS Editor <-> Claude (MCP) bridge : in-editor poller  (v3.2 AUTOMATIC)
+--  Target: GIANTS Editor 10.x (FS25); tested on 10.0.12 to 10.0.14
 --
 --  AUTO-PUMP MODEL (confirmed on this build):
 --    * addUpdateListener("funcName") -> int id. The editor calls that named
@@ -36,6 +36,9 @@ local REQ_PATH        = MAILBOX_DIR .. "mcp_request.xml"
 local RESP_PATH       = MAILBOX_DIR .. "mcp_response.xml"
 local POLL_EVERY      = 6                          -- check the mailbox every Nth frame
 local AUTO_START_LOOP = true                       -- call startUpdateLoop() ourselves
+-- The compiler, captured when the bridge is armed: a script run later in the
+-- same editor session cannot swap the global out from under the bridge.
+local LOADSTRING      = loadstring
 -- ----------------------------------------------------------------------------
 
 -- ---- base64 (pure Lua, 5.1-safe: arithmetic only, no bitwise operators) ----
@@ -94,12 +97,17 @@ local function handleRequest()
     local reqId   = getXMLString(xmlId, "mcp.id")
     local codeB64 = getXMLString(xmlId, "mcp.code")
     delete(xmlId)
+    -- Consume the request BEFORE running it. Deleting it after the response was
+    -- written raced the server: it can read the response and write its NEXT
+    -- request in the gap, and that new request was then deleted unseen (the
+    -- server waited out its full timeout).
+    deleteFile(REQ_PATH)
 
     if reqId == nil then reqId = "0" end
     local code = codeB64 and b64decode(codeB64) or ""
 
     local okStr, resultStr
-    local fn, compileErr = loadstring(code)
+    local fn, compileErr = LOADSTRING(code)
     if fn == nil then
         okStr, resultStr = "false", "compile error: " .. tostring(compileErr)
     else
@@ -119,7 +127,6 @@ local function handleRequest()
     saveXMLFile(respId)
     delete(respId)
 
-    deleteFile(REQ_PATH)   -- consume it so it is not run twice
     local okt, tnow = pcall(getDate, "%H:%M:%S")
     print("[GE-MCP] handled a command (" .. (okStr == "true" and "successful" or "failed")
           .. ") Time=" .. ((okt and tnow) and tnow or "?"))
@@ -275,6 +282,7 @@ if HookType ~= nil and addEventListener ~= nil then
 end
 -- selection polling is always active (folded into the per-frame callback above)
 _G.__geMcpEventsArmed = true
+_G.__geMcpPollerVersion = "3.2"   -- `setup` compares this with the server's copy
 
 -- start the editor's update loop ourselves so we get ticks with no Play button
 if AUTO_START_LOOP and startUpdateLoop ~= nil then

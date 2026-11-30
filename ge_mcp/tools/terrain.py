@@ -48,7 +48,7 @@ def spline_paint_foliage(spline: str, layer: str, state: int, width: float = 3.0
     layer: exact foliage layer name from the map's FoliageSystem -- discover names
     AND state meanings with list_foliage_layers. state: the value to write.
     width: band width in meters; spacing: distance between paint steps along the
-    spline (lower to ~0.25 if coverage looks striped). state_min/state_max >=0
+    spline (each step paints a full-width block that long). state_min/state_max >=0
     randomize the state per step. Long splines: paint in chunks with from_t/to_t
     (heavy executeSet loops in one call have crashed GE before -- the max_ops cap
     refuses oversized jobs). commit=false previews. NO scripted undo -- save first.

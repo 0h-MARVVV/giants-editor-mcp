@@ -140,29 +140,6 @@ The FS25 game dir auto-detects from the editor's own preferences. If it shows
 "not found", ask Claude: `run setup with game_dir "D:\path\to\Farming Simulator 25"` —
 validated and remembered.
 
-## Recommended companion — the FS25 knowledge pack
-
-ge-mcp gives Claude *hands* in the editor; **[fs25-skills by
-Paint-a-Farm](https://github.com/Paint-a-Farm/fs25-skills)** gives it FS25
-*knowledge* (modDesc standards, Lua patterns, i3d/DDS formats, packaging,
-debugging). They're made for each other — install both and Claude knows the
-conventions AND can act on them.
-
-**Claude Code** (two slash commands, once):
-
-```
-/plugin marketplace add paint-a-farm/fs25-skills
-/plugin install fs25-modding
-```
-
-**Cursor**: Rules & Command → Project Rules → Add Rule → Remote Rule (GitHub) →
-`https://github.com/paint-a-farm/fs25-skills.git`
-
-**Other agents** (needs bun): `bunx skills add paint-a-farm/fs25-skills`
-
-(Claude Desktop has no skills installer today — Desktop users lose nothing:
-ge-mcp's tool descriptions carry the editor knowledge Claude needs to drive it.)
-
 ## Your first session
 
 Things to say to Claude once `setup` is green (also see the README's
@@ -172,7 +149,8 @@ Things to say to Claude once `setup` is green (also see the README's
 - *"Back up my map"* — do this before any painting session
 - *"List my splines"* / *"Audit my map for broken file references"*
 - *"Carve a 1.5m deep creek along ‹spline name› and smooth the banks"* —
-  every write tool shows a **preview first** and only applies when you confirm
+  terrain, paint, placement and delete tools show a **preview first** and only
+  apply when you confirm
 
 Two safety facts worth knowing from day one: terrain/foliage painting has
 **no undo** in the editor (that's why `backup_scene` exists and why every
@@ -222,10 +200,11 @@ Ask Claude to run `setup` first for any problem — it pinpoints which link is b
 | server won't start / extension errors at once | `mcp` not installed in the Python that runs the server → `pip install mcp`; multiple Pythons → use the full python.exe path |
 | tools missing after updating ge-mcp | restart the Claude session (server is spawned per session) |
 | `get_events` says NOT armed | reload the poller from the Scripts menu |
-| Windows SmartScreen/antivirus complains about `save_scene` | it sends Ctrl+S to the editor window via WScript — allow it, or save manually in GE |
+| Windows SmartScreen/antivirus complains about `save_scene` | it posts File > Save to the editor window (and, if it can't find that menu, sends Ctrl+S via WScript) — allow it, or save manually in GE |
 
 ## What this thing never does
 
 No network calls (everything is local files + the editor mailbox), no game
-file modification outside your own mod map, no writes without a preview or an
-explicit commit, and deletions refuse the scene root, terrain and camera.
+file modification outside your own mod map, no bulk or destructive writes
+without a preview or an explicit commit (small direct edits, such as moving one
+node, apply at once), and deletions refuse the scene root, terrain and camera.

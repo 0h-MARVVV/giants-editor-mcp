@@ -1,6 +1,7 @@
 """Scenegraph inspection and node lifecycle: inspect, transform, rename,
 create, delete (safely), reparent, randomize, import, select."""
 
+from .. import config
 from ..helpers import call_helper, int_or_str
 
 
@@ -117,9 +118,16 @@ def import_i3d(path: str, parent: str = "", name: str = "", x: float = None,
                y: float = None, z: float = None) -> str:
     """Load an .i3d asset file into the scene (loadI3DFile + link).
 
-    path: absolute path or $data/... game path. Links the loaded root under
-    `parent` (default scene root), optionally renames and positions it. Returns
-    the new root id + its direct children."""
+    path: absolute path or $data/... game path (resolved against the FS25
+    install that `setup` found). Links the loaded root under `parent` (default
+    scene root), optionally renames and positions it: any of x/y/z given moves
+    it, and a missing y puts it on the terrain at (x, z). Returns the new root
+    id + its direct children."""
+    if path.replace("\\", "/").lower().startswith("$data/"):
+        game, how = config.game_dir()
+        if game is None:
+            return "[ERROR]\n" + path + " is a game path but the FS25 install wasn't found: " + how
+        path = str(game / "data" / path.replace("\\", "/")[6:]).replace("\\", "/")
     return call_helper("importI3d", {
         "path": path, "parent": int_or_str(parent) if parent else None,
         "name": name or None, "x": x, "y": y, "z": z,

@@ -7,7 +7,7 @@ spline. Ask "what's broken on my map?" and get audits of file references,
 collisions, traffic splines and farmland assignments. Ask "show me" and Claude
 *looks at your editor* and answers.
 
-**59 tools** across 12 toggleable groups, plus a **snippet library** that turns
+**60 tools** across 12 toggleable groups, plus a **snippet library** that turns
 any Lua that worked once into a replayable one-liner.
 
 ```
@@ -31,13 +31,19 @@ claude: spline_adjust_terrain(creek_spline, mode=lower, depth=2, width=6)   [pre
 
 Built after (and because of) real editor crashes and eaten maps:
 
-1. **Every write tool previews by default** — `commit=false` reports op counts
-   and what would change; only `commit=true` touches the scene.
+1. **Bulk and destructive writes preview by default** — terrain and foliage
+   paint, height shaping, placements, fences, batch edits and deletes report
+   op counts and what would change with `commit=false`; only `commit=true`
+   touches the scene. Small direct edits (moving a node or a spline point,
+   renaming, creating a field from a spline, setting a shader value) apply at
+   once and report what they changed.
 2. **Op caps** refuse oversized jobs instead of freezing/crashing GE.
 3. **Deterministic seeds** — the preview IS the commit (same seed, same result).
 4. **Placements go into one fresh group** — delete it to undo the whole run.
 5. **Terrain height ops are two-phase** (all reads before writes) so passes
-   never compound; relative lower/raise with identical args invert each other.
+   never compound; relative lower/raise with identical args very nearly invert
+   each other (the height map is coarser than the paint grid, so slopes can
+   drift slightly over many round trips).
 6. **Deletion crash-guards** — selection cleared first (deleting a selected
    node crashes GE), root/terrain/camera refused, ids validity-checked.
 7. **`run_lua` is validated** against the editor's live globals before it runs;
@@ -130,7 +136,7 @@ only applies when you confirm. Placements land in one group — delete it to und
 - `materials` / `traffic` — shader parameter work; traffic-spline validation (convention-aware)
 - `assets` — the `$data` catalog: search, inspect, place; modDesc + placeable validation, fruit/fill types; `xml_schema` — the game's own 88 XSDs as a browsable reference (every valid element/attribute/enum for any FS25 XML type)
 - `vision` — screenshots into chat, camera aiming/orbit/top-down tiles, 39 debug render modes, editor log
-- `scene` — verified save (Ctrl+S + ON_SAVE confirmation), timestamped map backups
+- `scene` — verified save (the editor's own File > Save + ON_SAVE confirmation), timestamped map backups
 - `snippets` — save/run/list proven Lua at zero schema cost
 
 Trim what registers with `GE_MCP_GROUPS` (e.g. `core,splines,nodes`) to keep
@@ -149,17 +155,9 @@ run_snippet("find-high-clip", "limit=500")
 Unlimited saved scripts, zero added schema cost, and `snippets/` is plain JSON —
 swap packs with other modders.
 
-## Pairs well with
-
-**[fs25-skills](https://github.com/Paint-a-Farm/fs25-skills)** by Paint-a-Farm —
-AI-agent knowledge for FS25 modding (modDesc standards, Lua patterns, i3d/DDS
-formats, packaging, debugging). That pack teaches your agent the conventions;
-ge-mcp lets it act inside the live editor. Claude Code users: two slash
-commands install it (see [INSTALL.md](INSTALL.md#recommended-companion--the-fs25-knowledge-pack)).
-
 ## Compatibility
 
-GIANTS Editor 10.x / FS25 on Windows. Tested on 10.0.13. Editor updates don't
+GIANTS Editor 10.x / FS25 on Windows. Tested on 10.0.13 and 10.0.14. Editor updates don't
 break the bridge (paths auto-detect); new editor APIs appear via `refresh_api`.
 
 ## Something broke?

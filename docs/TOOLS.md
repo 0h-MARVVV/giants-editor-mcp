@@ -1,6 +1,6 @@
 # Tool reference
 
-Generated from ge-mcp 1.0.1 — do not edit by hand (run `python scripts/docgen.py`).
+Generated from ge-mcp 1.1.0 — do not edit by hand (run `python scripts/docgen.py`).
 **60 tools** in 12 groups. Toggle groups with the `GE_MCP_GROUPS` env var.
 
 ## Group `assets` (3 tools)
@@ -357,9 +357,11 @@ Naturalize a group's children: random yaw (default full circle), optional tilt, 
 
 Load an .i3d asset file into the scene (loadI3DFile + link).
 
-path: absolute path or $data/... game path. Links the loaded root under
-`parent` (default scene root), optionally renames and positions it. Returns
-the new root id + its direct children.
+path: absolute path or $data/... game path (resolved against the FS25
+install that `setup` found). Links the loaded root under `parent` (default
+scene root), optionally renames and positions it: any of x/y/z given moves
+it, and a missing y puts it on the terrain at (x, z). Returns the new root
+id + its direct children.
 
 ### `select_nodes(nodes='', clear=False)`
 
@@ -379,12 +381,18 @@ Scene-level operations: saving, on-disk backups (and, in future sessions, audits
 
 ### `save_scene(timeout_s=45)`
 
-Save the scene: focuses the GIANTS Editor window, sends Ctrl+S, then waits for the editor's ON_SAVE event to confirm the save actually happened.
+Save the scene with the editor's own File > Save command, then wait for the editor's ON_SAVE event to confirm the save actually happened.
 
-There is NO scriptable save binding, so this briefly steals window focus.
-If no SAVE event arrives (e.g. a modal dialog was open), it says so --
-verify manually in that case. Use after any committed paint/terrain work
-(crash = unsaved work lost).
+The command is posted to the editor window that has the map open, so it
+works whatever has keyboard focus (Ctrl+S typed into the console input box
+does nothing) and doesn't bring the editor to the front. If that window or
+its menu can't be found, it falls back to focusing the editor and sending
+Ctrl+S. If no SAVE event arrives (e.g. a modal dialog was open), it says
+so -- verify manually in that case. Then it checks the saved i3d is valid
+XML: the editor writes string user attributes without escaping them, so a
+value holding ", & or < (JSON from other tools) gives a file nothing can
+load, and the result says which line. Use after any committed paint/terrain
+work (crash = unsaved work lost).
 
 ### `backup_scene(note='', include_data=True)`
 
@@ -463,7 +471,7 @@ each clone to terrain height (y_offset applies after). Source pitch/roll are
 preserved in world space, so flipped-axis assets stay face-up.
 Prefer LEAF meshes as source, not big prefab groups (a warning appears).
 
-### `spline_edit(action, spline='', spline2='', points='', name='', index=-1, x=None, y=None, z=None, dx=0.0, dy=0.0, dz=0.0, mode='drape', value=None, y_offset=0.0, iterations=2, spacing=10.0, offset=0.0, t=0.0, closed=None, linear=False)`
+### `spline_edit(action, spline='', spline2='', points='', name='', index=-1, x=None, y=None, z=None, dx=0.0, dy=0.0, dz=0.0, mode='drape', value=None, y_offset=0.0, iterations=2, spacing=10.0, offset=0.0, t=0.0, closed=None, linear=False, force=False)`
 
 Spline editing -- one tool, action-routed. Actions:
 
@@ -484,8 +492,16 @@ offset_copy (spline, offset, [spacing])  parallel copy offset m to the left
                                    (negative = right) -- lanes, verges, fence runs
 attributes (spline)                list spline attribute names
 
-Edits work on EDIT POINTS. Structural actions REBUILD the spline -- the
-NODE ID CHANGES and is reported; move_point/set_heights keep the id.
+Edits work on EDIT POINTS, given and reported in world space (a spline
+under a moved or rotated group stays where it is). Structural actions
+(add_point, delete_point, resample, reverse, set_closed, split_at) REBUILD
+the spline -- the NODE ID CHANGES and is reported; move_point/set_heights
+keep the id. A rebuild keeps the name, the parent and place among its
+siblings, the node's own transform, user attributes and child nodes.
+Spline attributes (per-point data) can't follow new points, so a rebuild
+of a spline that has them is refused unless force=true (they are lost).
+The editor can't report whether a spline is linear: pass linear=true
+again when rebuilding a linear spline.
 
 ### `create_fence_line(spline, post_source, panel_source='', post_spacing=2.5, panel_length=0.0, terrain_snap=True, y_offset=0.0, post_yaw_add_deg=0.0, panel_yaw_add_deg=0.0, group_name='', commit=False, max_count=1500)`
 
@@ -518,7 +534,7 @@ Paint a FOLIAGE layer band along a spline via DensityMapModifier (grass, bushes)
 layer: exact foliage layer name from the map's FoliageSystem -- discover names
 AND state meanings with list_foliage_layers. state: the value to write.
 width: band width in meters; spacing: distance between paint steps along the
-spline (lower to ~0.25 if coverage looks striped). state_min/state_max >=0
+spline (each step paints a full-width block that long). state_min/state_max >=0
 randomize the state per step. Long splines: paint in chunks with from_t/to_t
 (heavy executeSet loops in one call have crashed GE before -- the max_ops cap
 refuses oversized jobs). commit=false previews. NO scripted undo -- save first.

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .bridge import bridge, DEFAULT_TIMEOUT
 
-HELPERS_VERSION = 12
+HELPERS_VERSION = 14
 HELPERS_PATH = Path(__file__).resolve().parent.parent / "lua" / "ge_mcp_helpers.lua"
 
 
@@ -21,7 +21,8 @@ def lua_val(v):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return repr(v)
-    s = str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    s = (str(v).replace("\\", "\\\\").replace('"', '\\"')
+         .replace("\n", "\\n").replace("\r", "\\r"))
     return '"' + s + '"'
 
 
@@ -57,6 +58,8 @@ def call_helper(fn, args, timeout=DEFAULT_TIMEOUT):
         # running (the fresh-install case: server registered, GE not started).
         # Costs one extra round trip only until the first success.
         probe = bridge("return (__geMcpS and __geMcpS.version or 0) .. ''", timeout=8.0)
+        if not probe["ok"] and (probe["result"] or "").startswith("[BUSY]"):
+            return "[ERROR]\n" + probe["result"]
         if not probe["ok"]:
             return ("[ERROR]\nEditor not answering (8s probe). Open GIANTS Editor, "
                     "load your map, run Scripts > GE-MCP Bridge, then retry. `setup` "
